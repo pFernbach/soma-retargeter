@@ -73,6 +73,9 @@ The export directory and any required subdirectories are created automatically.
 - `retarget_target` — a target name discovered from robot manifests, such as `unitree_g1`.
 - `retarget_source_facing_direction` — coordinate convention used to orient the source; the bundled default is `"Mujoco"`.
 - `extra_robot_paths` — optional robot-manifest directory or list of directories. Entries discovered there override bundled targets with the same name.
+- `export_format` — optional, `"csv"` (default), `"gmr"` or `"supermimic"`. `"csv"` and `"gmr"` write one file per motion (see [Output CSV format](#output-csv-format)); `"supermimic"` packs the whole batch into one motion-library folder of `.npy` files. Any other value stops the run. The viewer's CSV **Save** button also follows `"gmr"`.
+- `export_fps` — optional frame rate for `"gmr"` (maximum, default `30`) and `"supermimic"` (default `50`). Ignored by `"csv"`.
+- `gmr_joint_names` — optional list of joint names setting the joint columns of `"gmr"` files, normally the joint order of the matching GMR robot model. See [GMR CSV format](#gmr-csv-format).
 
 ## Input requirements
 
@@ -103,6 +106,20 @@ Frame,root_translateX,root_translateY,root_translateZ,root_rotateX,root_rotateY,
 ```
 
 Translations are centimeters. Root XYZ rotations and robot-joint values are degrees. The CSV does not store frame rate; the project loader plays CSV files at 120 FPS by default.
+
+### GMR CSV format
+
+With `"export_format": "gmr"`, each CSV uses the layout of [GMR](https://github.com/YanjieZe/GMR)'s `scripts/batch_gmr_pkl_to_csv.py`: no header and no frame column, one float32 row per frame:
+
+```text
+root_pos_x,root_pos_y,root_pos_z,root_quat_x,root_quat_y,root_quat_z,root_quat_w,<joint coordinates...>
+```
+
+Root position is meters and the root quaternion is `xyzw`. Joint coordinates are radians (slide joints in meters). By default there is one per robot joint coordinate in model order, slide joints included.
+
+Set `gmr_joint_names` to match the joint columns of a GMR robot model instead: the joint columns follow that list, joints the retargeted robot does not have are written as zeros, and robot joints missing from the list are not exported (with a warning). GMR's Kangaroo models have passive closed-chain joints (`leg_*_femur_joint`, `leg_*_knee_joint`) that GMR always leaves at zero; `assets/kangaroo_4dof_gmr_config.json` lists the 26 joints of GMR's `pal_kangaroo` model, giving 33-column files with the same indexes as GMR. Batch mode prints the joint order once at the start of the export. As in GMR, a motion faster than `export_fps` (default `30`) is downsampled by picking frames, and a slower one keeps its frame rate. The file does not store its frame rate.
+
+The viewer's CSV **Load** button reads only the default format, so it cannot load GMR CSV files. `assets/kangaroo_4dof_gmr_config.json` is an example config for Kangaroo.
 
 ## Reruns and failure recovery
 

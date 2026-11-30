@@ -34,6 +34,10 @@ def _ui_scale(ui) -> float:
     return ui.get_font_size() / 13.0  # 13px is imgui's default base size
 _DEFAULT_COLOR = (235.0 / 255.0, 245.0 / 255.0, 112.0 / 255.0)
 
+# "csv": SOMA CSV (header, cm, degrees); "gmr": GMR CSV (no header, m, xyzw quaternion, radians);
+# "supermimic": one motion library folder for the whole batch (see io/npy.py)
+_EXPORT_FORMATS = ('csv', 'gmr', 'supermimic')
+
 class Viewer:
     def __init__(self, viewer, config):
         self.viewer = viewer
@@ -41,6 +45,19 @@ class Viewer:
         self.config = config
         self.converter = SpaceConverter(get_facing_direction_type_from_str(self.config['retarget_source_facing_direction']))
         self._error_message = None
+
+        self.export_format = self.config.get('export_format', 'csv')
+        if self.export_format not in _EXPORT_FORMATS:
+            raise ValueError(f"[ERROR]: Unknown export_format: '{self.export_format}'. "
+                             f"Use one of: {', '.join(_EXPORT_FORMATS)}")
+
+        # Optional GMR joint column order (see csv_utils.save_gmr_csv); None keeps the model joint_q order
+        self.gmr_joint_names = self.config.get('gmr_joint_names')
+        if self.gmr_joint_names is not None and (
+                not isinstance(self.gmr_joint_names, list)
+                or not all(isinstance(name, str) for name in self.gmr_joint_names)):
+            raise ValueError("[ERROR]: gmr_joint_names must be a list of joint names.")
+        self.joint_q_names = None # Joint coordinate names in joint_q order, set with the robot model
 
         if isinstance(self.viewer, newton.viewer.ViewerNull):
             # Headless mode for batch processing
@@ -146,6 +163,8 @@ class Viewer:
         self.robot_builder = pipeline_utils.create_robot_builder(self.retarget_target)
         self.actuated_joint_names = newton_utils.get_filtered_joint_names(
             self.robot_builder, [newton.JointType.REVOLUTE])
+        self.joint_q_names = newton_utils.get_filtered_joint_names(
+            self.robot_builder, [newton.JointType.REVOLUTE, newton.JointType.PRISMATIC])
 
         builder = newton.ModelBuilder()
         builder.add_ground_plane()
@@ -196,6 +215,15 @@ class Viewer:
     def load_csv_file(self, path):
         self.robot_csv_animation_buffers[0] = csv_utils.load_csv(path)
         self.compute_playback_total_time()
+
+    def save_csv_file(self, path, joint_names, buffer):
+        # "gmr" writes GMR's header-less layout, every other format the SOMA CSV
+        if self.export_format == 'gmr':
+            csv_utils.save_gmr_csv(
+                path, buffer, self.config.get('export_fps', csv_utils.GMR_EXPORT_FPS),
+                self.joint_q_names, self.gmr_joint_names)
+        else:
+            csv_utils.save_csv(path, joint_names, buffer)
 
     def load_bvh_file(self, path):
         self.animation_buffers = []
@@ -435,7 +463,7 @@ class Viewer:
                     defaultextension=".csv",
                     filetypes=[("CSV files", "*.csv")])
                 if save_path:
-                    csv_utils.save_csv(save_path, self.actuated_joint_names, self.robot_csv_animation_buffers[0])
+                    self.save_csv_file(save_path, self.actuated_joint_names, self.robot_csv_animation_buffers[0])
 
             if self.robot_csv_animation_buffers[0] is None:
                 ui.end_disabled()
@@ -562,11 +590,29 @@ class Viewer:
             exit(-1)
 
         # "supermimic" packs every motion into one library folder (one .npy per field, see io/npy.py)
-        export_library = self.config.get('export_format', 'csv') == 'supermimic'
+        export_library = self.export_format == 'supermimic'
         library_clips = []
         if export_library:
             library_joint_names = newton_utils.get_filtered_joint_names(
                 retarget_pipeline.robot_builder, [newton.JointType.REVOLUTE, newton.JointType.PRISMATIC])
+
+        self.joint_q_names = newton_utils.get_filtered_joint_names(
+            retarget_pipeline.robot_builder, [newton.JointType.REVOLUTE, newton.JointType.PRISMATIC])
+        if self.export_format == 'gmr':
+            # GMR files have no header: log the column order once
+            gmr_joint_names = self.gmr_joint_names if self.gmr_joint_names is not None else self.joint_q_names
+            print(f"[INFO]: GMR CSV columns ({7 + len(gmr_joint_names)}): root_pos xyz (m), root_quat xyzw, "
+                  f"{', '.join(gmr_joint_names)}")
+            if self.gmr_joint_names is not None:
+                columns = csv_utils.gmr_joint_columns(self.joint_q_names, self.gmr_joint_names)
+                zero_filled = [name for name, col in zip(self.gmr_joint_names, columns) if col is None]
+                dropped = [name for name in self.joint_q_names if name not in self.gmr_joint_names]
+                if zero_filled:
+                    print(f"[INFO]: GMR joints missing from {retarget_target}, written as zeros: "
+                          f"{', '.join(zero_filled)}")
+                if dropped:
+                    print(f"[WARNING]: {retarget_target} joints not in gmr_joint_names, not exported: "
+                          f"{', '.join(dropped)}")
 
         nb_retargeted_motions = 0
         start_time = time.time()
@@ -602,7 +648,7 @@ class Viewer:
                         csv_buffer = csv_buffers[i]
                         dst_path = export_path / pathlib.Path(batch[i]).relative_to(import_path).with_suffix(".csv")
                         dst_path.parent.mkdir(parents=True, exist_ok=True)
-                        csv_utils.save_csv(dst_path, actuated_joint_names, csv_buffer)
+                        self.save_csv_file(dst_path, actuated_joint_names, csv_buffer)
 
             nb_retargeted_motions += len(batch)
 
