@@ -1,0 +1,19 @@
+{
+	"import_folder": "assets/motions/bvh",
+	"export_folder": "assets/motions/kangaroo_lower_body_gmr",
+	"export_format": "gmr",
+	"export_fps": 30,
+	"gmr_joint_names": [
+		"pelvis_1_joint", "pelvis_2_joint",
+		"leg_left_1_joint", "leg_left_2_joint", "leg_left_3_joint", "leg_left_length_joint",
+		"leg_left_4_joint", "leg_left_5_joint", "leg_left_femur_joint", "leg_left_knee_joint",
+		"leg_right_1_joint", "leg_right_2_joint", "leg_right_3_joint", "leg_right_length_joint",
+		"leg_right_4_joint", "leg_right_5_joint", "leg_right_femur_joint", "leg_right_knee_joint"
+	],
+	"batch_size": 100,
+	"retargeter": "Newton",
+	"retarget_source": "soma",
+	"retarget_target": "kangaroo_lower_body",
+	"retarget_source_facing_direction": "Mujoco",
+	"extra_robot_paths": ["assets/robotics"]
+}
